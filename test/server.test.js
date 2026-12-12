@@ -350,3 +350,25 @@ test('the shipped changelog is rendered as Markdown on the fly, per version, and
     assert.match(atom, /<updated>2026-09-30T12:00:00\.000Z<\/updated>/);
   } finally { await s.close(); }
 });
+
+test('monco projects: /monco-config.js carries the Supabase URL, the publishable key and the Casca, and the CSP lets the app reach that Supabase only', async () => {
+  const prod = await listen(createApp({ env: {} }));
+  try {
+    const r = await fetch(prod.base + '/monco-config.js');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /javascript/);
+    assert.match(await r.text(), /^window\.ROADMAPS_MONCO = \{"supabaseUrl":"https:\/\/[a-z]+\.supabase\.co","supabaseKey":"sb_publishable_[^"]+","cascaUrl":"https:\/\/nimble\.monco\.io"\};\n$/);
+    assert.match((await fetch(prod.base + '/app?projecto=x')).headers.get('content-security-policy'), /connect-src 'self' https:\/\/www\.googleapis\.com https:\/\/[a-z]+\.supabase\.co;/);
+    for (const p of ['/js/monco.js', '/js/monco-sync.js', '/js/supa.js', '/js/monco-barra.js', '/monco-barra.css']) assert.equal((await fetch(prod.base + p)).status, 200, p);
+  } finally { await prod.close(); }
+  const local = await listen(createApp({ env: { SUPABASE_URL: 'http://127.0.0.1:54399/', SUPABASE_KEY: 'falsa', CASCA_URL: 'http://127.0.0.1:5182' } }));
+  try {
+    assert.equal(await (await fetch(local.base + '/monco-config.js')).text(), 'window.ROADMAPS_MONCO = {"supabaseUrl":"http://127.0.0.1:54399","supabaseKey":"falsa","cascaUrl":"http://127.0.0.1:5182"};\n');
+    assert.match((await fetch(local.base + '/app')).headers.get('content-security-policy'), /connect-src 'self' https:\/\/www\.googleapis\.com http:\/\/127\.0\.0\.1:54399;/);
+  } finally { await local.close(); }
+  const bad = await listen(createApp({ env: { SUPABASE_URL: 'javascript:alert(1)', SUPABASE_KEY: '"><script>', CASCA_URL: 'nope' } }));
+  try {
+    const t = await (await fetch(bad.base + '/monco-config.js')).text();
+    assert.ok(!/javascript:|<script|nope/.test(t), 'bad env values fall back to the defaults');
+  } finally { await bad.close(); }
+});

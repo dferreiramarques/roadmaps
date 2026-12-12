@@ -27,6 +27,11 @@
   const $ = s => document.querySelector(s);
   const str = (v, max) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max);
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+  // monco project (/app?projecto=…, see monco-sync.js): one roadmap per project, no public sharing, features carry fea_ ids
+  const MONCO = !!RMSync.monco;
+  const featureId = () => (MONCO ? 'fea_' : '') + uid();
+  // read-only project members: every edit entry point stops here (the controls are hidden too, body.is-ro)
+  function locked() { if (!(MONCO && RMSync.readOnly())) return false; toast('View only — you can’t edit this project’s roadmap', 'warn'); return true; }
   const cleanUrl = v => { v = String(v || '').trim(); return /^https?:\/\/\S+$/i.test(v) ? v.slice(0, 200) : ''; };
 
   // everything user-written goes in as text, never as HTML
@@ -82,8 +87,8 @@
   function normalizeItem(it, seen) {
     const title = str(it && it.title, 80);
     if (!title) return null;
-    let id = str(it.id, 24).replace(/[^\w-]/g, '') || uid();
-    while (seen.has(id)) id = uid();
+    let id = str(it.id, 24).replace(/[^\w-]/g, '') || featureId();
+    while (seen.has(id)) id = featureId();
     seen.add(id);
     return { id, title, description: str(it.description, 280), tag: str(it.tag, 20), tone: TONES.includes(it.tone) ? it.tone : 'secondary', when: str(it.when, 12) };
   }
@@ -134,7 +139,7 @@
     renderAll();
   }
 
-  function touch() { stampChanges(); RMSync.changed(); renderAll(); }
+  function touch() { if (MONCO && RMSync.readOnly()) { renderAll(); return; } stampChanges(); RMSync.changed(); renderAll(); }
   function select(id) { current = id; RMSync.changed(); renderAll(); }
 
   // ── toast ───────────────────────────────────────────────────────────────────────────
@@ -240,8 +245,10 @@
 
   // ── roadmap dialog ──────────────────────────────────────────────────────────────────
   function roadmapDialog(r) {
+    if (locked()) return;
+    if (MONCO && !r && roadmaps.length) { toast('A project has one roadmap', 'warn'); return; }
     const isNew = !r;
-    const name = el('input', { class: 'input', maxlength: 40, placeholder: 'Product name', value: r?.name || '' });
+    const name = el('input', { class: 'input', maxlength: 40, placeholder: 'Product name', value: r?.name || (MONCO ? str(RMSync.projectName(), 40) : '') });
     const tagline = el('input', { class: 'input', maxlength: 140, placeholder: 'One line about the product', value: r?.tagline || '' });
     const url = el('input', { class: 'input', maxlength: 200, placeholder: 'https://', value: r?.url || '', inputmode: 'url' });
     const lang = el('select', { class: 'input' }, LANGS.map(([code, label]) => el('option', { value: code, selected: code === (r?.lang || defaultLang()) }, label)));
@@ -249,7 +256,7 @@
     const save = () => {
       if (!str(name.value, 40)) { name.setAttribute('aria-invalid', 'true'); name.focus(); return; }
       if (isNew) {
-        const nr = { id: uid(), name: str(name.value, 40), tagline: str(tagline.value, 140), url: cleanUrl(url.value), lang: lang.value, now: [], next: [], later: [], shipped: [], releases: [] };   // private until shared
+        const nr = { id: (MONCO ? 'rmp_' : '') + uid(), name: str(name.value, 40), tagline: str(tagline.value, 140), url: cleanUrl(url.value), lang: lang.value, now: [], next: [], later: [], shipped: [], releases: [] };   // private until shared
         roadmaps.push(nr);
         current = nr.id;
       } else {
@@ -272,7 +279,7 @@
       toast(`Duplicated as “${copy.name}” — private until you share it`);
     };
     const foot = [
-      !isNew && el('button', { class: 'btn btn--text btn--danger-text btn--del-left', onclick: async () => {
+      !isNew && !MONCO && el('button', { class: 'btn btn--text btn--danger-text btn--del-left', onclick: async () => {
         const shared = r.share ? ' Its public page and embed stop working.' : '';
         if (!await confirmDialog({ title: `Delete “${r.name}”?`, message: `The roadmap and all its features are removed from your Drive.${shared}`, confirm: 'Delete', danger: true })) return;
         if (r.share && r.share.fileId) RMSync.share.queueRevoke(r.share.fileId);   // its public copy goes with it
@@ -282,7 +289,7 @@
         touch();
         RMSync.share.publish();
       } }, 'Delete roadmap'),
-      !isNew && el('button', { class: 'btn btn--text', onclick: duplicate }, 'Duplicate'),
+      !isNew && !MONCO && el('button', { class: 'btn btn--text', onclick: duplicate }, 'Duplicate'),
       el('button', { class: 'btn btn--text', onclick: () => d.close() }, 'Cancel'),
       el('button', { class: 'btn btn--primary', onclick: save }, isNew ? 'Create roadmap' : 'Save')
     ];
@@ -300,6 +307,7 @@
   const embedCode = r => `<div data-roadmap="${r.share.fileId}" data-header="true"></div>\n<script src="${location.origin}/embed.js" defer></script>`;
 
   function shareDialog() {
+    if (MONCO) return;
     const r = roadmap();
     const d = openDialog({ title: 'Share', body: [], foot: [], wide: true });
     const title = d.dlg.querySelector('.dialog__title');
@@ -378,6 +386,7 @@
   function colOf(id) { const r = roadmap(); return COLS.find(c => r[c.id].some(x => x.id === id))?.id; }
 
   function itemDialog(item, colId) {
+    if (locked()) return;
     const isNew = !item;
     const draft = { col: colId, tone: item?.tone || 'secondary' };
     const title = el('input', { class: 'input', maxlength: 80, placeholder: 'Feature name', value: item?.title || '' });
@@ -394,7 +403,8 @@
 
     // reuse a label that already exists in this roadmap (it brings its colour along)
     const used = tagsInUse(roadmap());
-    const pick = used.length ? el('div', { class: 'tagpick', role: 'group', 'aria-label': 'Labels already used in this roadmap' },
+    if (MONCO) for (const t of RMSync.taxonomy()) if (!used.some(u => u.tag.toLowerCase() === t.toLowerCase())) used.push({ tag: t, tone: 'secondary', n: 0 });   // the project's taxonomy (Casca canvas)
+    const pick = used.length ? el('div', { class: 'tagpick', role: 'group', 'aria-label': MONCO ? 'Labels in this roadmap and the project taxonomy' : 'Labels already used in this roadmap' },
       used.map(u => el('button', { type: 'button', class: 'tag tag--btn', 'data-tone': u.tone, title: 'Use this label', onclick: () => { tag.value = u.tag; draft.tone = u.tone; paintTones(); markPicked(); } }, u.tag))) : null;
     const markPicked = () => pick && [...pick.children].forEach((b, i) => b.setAttribute('aria-pressed', String(used[i].tag.toLowerCase() === tag.value.trim().toLowerCase())));
     tag.addEventListener('input', markPicked);
@@ -405,7 +415,7 @@
       if (!t) { title.setAttribute('aria-invalid', 'true'); title.focus(); return; }
       const fields = { title: t, description: str(desc.value, 280), tag: str(tag.value, 20), tone: draft.tone, when: str(when.value, 12) };
       const r = roadmap();
-      if (isNew) r[draft.col].push({ id: uid(), ...fields });
+      if (isNew) r[draft.col].push({ id: featureId(), ...fields });
       else if (draft.col === colId) Object.assign(item, fields);
       else { r[colId] = r[colId].filter(x => x.id !== item.id); Object.assign(item, fields); r[draft.col].push(item); }
       d.close();
@@ -422,7 +432,7 @@
         el('div', { class: 'row2 row2--auto' }, field('Title', title), el('div', { class: 'field' }, el('span', { class: 'lbl' }, 'Column'), colSeg)),
         field('Description', desc),
         el('div', { class: 'row2' }, field('Tag', tag, 'A short label on the card.'), field('When (optional)', when, 'Rough timing: “Q1 2027”, “Dec”.')),
-        pick && el('div', { class: 'field' }, el('span', { class: 'lbl' }, 'Labels already in this roadmap'), pick),
+        pick && el('div', { class: 'field' }, el('span', { class: 'lbl' }, MONCO ? 'Labels: this roadmap and the project taxonomy' : 'Labels already in this roadmap'), pick),
         el('div', { class: 'field' }, el('span', { class: 'lbl' }, 'Tag colour'), tones)
       ],
       foot
@@ -433,6 +443,7 @@
   // ── shipped and versions ────────────────────────────────────────────────────────────
   // Mark shipped: the feature leaves the columns and joins the current version of the changelog.
   function shipDialog(item) {
+    if (locked()) return;
     const r = roadmap();
     const day = el('input', { class: 'input', type: 'date', value: isoDay(Date.now()), max: isoDay(Date.now() + 86400000) });
     const version = r.version || '1.0.0';
@@ -470,7 +481,8 @@
     function render() {
       d.body.replaceChildren();
       d.foot.replaceChildren();
-      const cur = r.shipped.map(x => entry(x,
+      const ro = MONCO && RMSync.readOnly();
+      const cur = r.shipped.map(x => ro ? entry(x) : entry(x,
         () => { r.shipped = r.shipped.filter(y => y.id !== x.id); const { shippedAt, ...back } = x; r.now.unshift(back); touch(); render(); },
         () => { r.shipped = r.shipped.filter(y => y.id !== x.id); touch(); render(); }));
       d.body.append(...[
@@ -488,6 +500,7 @@
   }
 
   function versionDialog() {
+    if (locked()) return;
     const r = roadmap();
     const current = r.version || '1.0.0';
     if (!r.shipped.length) { toast('Nothing has shipped in this version yet', 'warn'); return; }
@@ -521,6 +534,7 @@
   }
 
   async function deleteItem(id) {
+    if (locked()) return;
     const r = roadmap();
     const col = colOf(id);
     const it = col && r[col].find(x => x.id === id);
@@ -532,6 +546,7 @@
 
   // ── moving ──────────────────────────────────────────────────────────────────────────
   function moveItem(id, toCol, toIdx) {
+    if (locked()) { renderAll(); return; }
     const r = roadmap();
     let item = null;
     for (const c of COLS) {
@@ -612,15 +627,15 @@
       ...roadmaps.map(r => {
         const tab = el('button', { class: 'rtab', 'data-id': r.id, 'data-sortable-item': '', 'aria-pressed': String(r.id === current), title: (r.share ? 'Public' : 'Private') + ' — drag to reorder, right-click for the colour',
           onclick: () => { if (Date.now() < suppressTabClickUntil) return; select(r.id); } },
-          el('span', { class: 'rtab__vis', html: icon(r.share ? 'rocket' : 'lock') }), el('span', { class: 'rtab__name' }, r.name));
+          !MONCO && el('span', { class: 'rtab__vis', html: icon(r.share ? 'rocket' : 'lock') }), el('span', { class: 'rtab__name' }, r.name));
         tab.style.setProperty('--tab-color', colorOf(r));
         tab.addEventListener('contextmenu', e => { e.preventDefault(); openColorMenu(r, e.clientX, e.clientY); });
         tab.addEventListener('pointerdown', e => onTabPress(e, r));
         return tab;
       }),
-      el('button', { class: 'rtab rtab--add', title: 'New roadmap', 'aria-label': 'New roadmap', html: icon('plus'), onclick: () => roadmapDialog(null) }),
+      !(MONCO && roadmaps.length) && el('button', { class: 'rtab rtab--add', title: 'New roadmap', 'aria-label': 'New roadmap', html: icon('plus'), onclick: () => roadmapDialog(null) }),
       el('button', { class: 'rtab-nav', 'aria-label': 'Next roadmap', title: 'Next roadmap', html: icon('right'), disabled: idx >= roadmaps.length - 1, onclick: () => step(1) })
-    ]);
+    ].filter(Boolean));   // replaceChildren() would print a false as text
     box.hidden = false;
     // keep the open roadmap's tab visible when the row scrolls sideways (phones)
     const active = box.querySelector('.rtab[aria-pressed="true"]');
@@ -644,6 +659,7 @@
   const onMenuKey = e => { if (e.key === 'Escape') { e.stopPropagation(); closeColorMenu(); } };
 
   function setRoadmapColor(id, color) {
+    if (locked()) return;
     const r = roadmaps.find(x => x.id === id);
     if (!r) return;
     if (color && HEX_COLOR.test(color)) r.color = color; else delete r.color;   // no colour = back to automatic
@@ -689,6 +705,7 @@
   }
 
   function reorderRoadmap(id, toIndex) {
+    if (locked()) { renderAll(); return; }
     const from = roadmaps.findIndex(r => r.id === id);
     if (from < 0) return;
     const [moved] = roadmaps.splice(from, 1);
@@ -706,9 +723,9 @@
         el('div', { class: 'actions' },
           el('button', { class: 'btn btn--outline', title: 'Shipped features and versions', html: icon('flag') + ' Shipped' + (r.shipped.length ? ` · ${r.shipped.length}` : ''), onclick: shippedDialog }),
           el('button', { class: 'btn btn--outline', html: icon('pencil') + ' Edit', onclick: () => roadmapDialog(r) }),
-          el('button', { class: 'btn btn--primary', html: icon('share') + ' Share', onclick: shareDialog }))),
+          !MONCO && el('button', { class: 'btn btn--primary', html: icon('share') + ' Share', onclick: shareDialog }))),
       el('div', { class: 'hero__meta' },
-        el('button', { class: 'chip chip--btn ' + (r.share ? 'chip--ok' : 'chip--muted'), title: r.share ? 'Public — click for the link and embed code' : 'Private — click to share', html: icon(r.share ? 'rocket' : 'lock') + (r.share ? ' Public' : ' Private'), onclick: shareDialog }),
+        MONCO ? el('span', { class: 'chip chip--muted', title: 'The roadmap of this monco project — features link to Taskboards increments' }, 'Project roadmap') : el('button', { class: 'chip chip--btn ' + (r.share ? 'chip--ok' : 'chip--muted'), title: r.share ? 'Public — click for the link and embed code' : 'Private — click to share', html: icon(r.share ? 'rocket' : 'lock') + (r.share ? ' Public' : ' Private'), onclick: shareDialog }),
         r.share && el('a', { href: publicUrl(r), target: '_blank', rel: 'noopener' }, 'Open public page'),
         r.url && el('a', { href: r.url, target: '_blank', rel: 'noopener' }, host),
         r.updatedAt && el('span', { title: new Date(r.updatedAt).toLocaleString() }, 'Updated ' + new Date(r.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))));
@@ -721,7 +738,8 @@
     root.replaceChildren();
     for (const c of COLS) {
       const items = r[c.id];
-      const list = el('div', { class: 'col__list', role: 'list', 'data-sortable': '', 'data-sortable-group': 'cards' });
+      const ro = MONCO && RMSync.readOnly();
+      const list = el('div', { class: 'col__list', role: 'list', 'data-sortable': ro ? null : '', 'data-sortable-group': ro ? null : 'cards' });
       items.forEach(it => list.append(cardEl(it, c.id)));
       if (!items.length) list.append(el('div', { class: 'empty' }, 'Nothing here yet.', el('button', { class: 'btn btn--outline btn--sm', html: icon('plus') + ' Add feature', onclick: () => itemDialog(null, c.id) })));
       const col = el('section', { class: 'col', 'data-col': c.id },
@@ -855,8 +873,9 @@
         el('div', { class: 'help__divider' }),
         el('div', { class: 'help__section' },
           row('⇄', b('Keyboard'), ' — focus a card, then ', k('Alt'), ' + arrows move it, ', k('Enter'), ' edits, ', k('S'), ' marks it shipped, ', k('Delete'), ' removes it.'),
-          row('◉', b('Private or public'), ' — every roadmap starts private. ', b('Share'), ' makes it public and gives you a page and an embed snippet; make it private again to switch both off.'),
-          row('☁\uFE0E', b('Your Google Drive'), ' — roadmaps are saved to a private folder in your own Drive. The server keeps no copy. It keeps working offline and syncs when you are back; the chip at the top shows the state.'))
+          !MONCO && row('◉', b('Private or public'), ' — every roadmap starts private. ', b('Share'), ' makes it public and gives you a page and an embed snippet; make it private again to switch both off.'),
+          MONCO ? row('☁\uFE0E', b('This monco project'), ' — the roadmap is saved to the project, for its team: features link to Taskboards increments and Veredicto hypotheses. The chip at the top shows the state; if someone else saved first, you choose which version stays.')
+            : row('☁\uFE0E', b('Your Google Drive'), ' — roadmaps are saved to a private folder in your own Drive. The server keeps no copy. It keeps working offline and syncs when you are back; the chip at the top shows the state.'))
       ],
       foot: [el('button', { class: 'btn btn--primary', 'data-dialog-close': '' }, 'Got it')]
     });
@@ -867,6 +886,17 @@
 
   $('#btn-first').addEventListener('click', () => roadmapDialog(null));
   $('#btn-new-m').addEventListener('click', () => roadmapDialog(null));
+
+  // ── monco project: one roadmap, no sharing, no import; signing out = back to the Casca ──
+  if (MONCO) {
+    $('#btn-import').hidden = true;
+    $('#btn-new-m').hidden = true;
+    $('#btn-export').textContent = 'Export for standalone Roadmaps (.json)';
+    $('#btn-signout').textContent = 'Back to the Casca';
+    $('#welcome h2').textContent = 'Create the project roadmap';
+    $('#welcome p').textContent = 'One roadmap per monco project: Now, Next and Later features. Taskboards increments link to them, and Veredicto tests them.';
+    $('#btn-first').textContent = 'Create roadmap';
+  }
 
   // ── start ───────────────────────────────────────────────────────────────────────────
   RMSync.init({

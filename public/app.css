@@ -224,3 +224,18 @@ kbd { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 11px; pa
 
 /* keep the layout still when a long roadmap shows the page scrollbar (it would shift everything ~7px) */
 html { scrollbar-gutter: stable; }
+
+/* ── monco project (/app?projecto=…, js/monco-sync.js): app bar strip, save banner, read-only ──
+   Layout only here; colours come from the tokens (dark/light only swap colours). */
+.mstrip { border-bottom: 1px solid var(--border); background: var(--surface); }
+.mstrip[hidden] { display: none; }
+.mstrip__in { display: flex; align-items: center; gap: 12px; min-height: 48px; padding-top: 6px; padding-bottom: 6px; }
+.mstrip__in > #mb { min-width: 0; }
+.mstrip__proj { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mbanner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
+  padding: 10px max(16px, calc((100vw - var(--wrap)) / 2)); font-size: .875rem;
+  background: var(--surface-2); color: var(--text); border-bottom: 1px solid var(--border-strong); }
+.mbanner[hidden] { display: none; }
+.mbanner p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.mbanner__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+body.is-ro .card__actions, body.is-ro .col__add, body.is-ro .empty .btn, body.is-ro .hero .actions .btn:not([title="Shipped features and versions"]) { display: none; }

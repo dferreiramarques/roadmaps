@@ -4,12 +4,25 @@ const express = require('express');
 const { createAuth } = require('./src/auth');
 const { createPublic } = require('./src/public');
 
+// monco projects (/app?projecto=<uuid>, opened from the Casca): the browser talks to the monco Supabase directly.
+// The URL and the publishable key are not secrets; the service role never comes near this repo.
+function moncoConfig(env) {
+  const clean = (v, d) => { v = String(v || d).trim().replace(/\/+$/, ''); return /^https?:\/\/[^\s"'<>]+$/.test(v) ? v : d; };
+  return {
+    supabaseUrl: clean(env.SUPABASE_URL, 'https://lnvnfksaoirhpgdmxdpn.supabase.co'),
+    supabaseKey: /^[A-Za-z0-9_.-]{1,300}$/.test(env.SUPABASE_KEY || '') ? env.SUPABASE_KEY : 'sb_publishable_-tfgDWqIqOv2q9aQKmRZGA_jRgpoM_Q',
+    cascaUrl: clean(env.CASCA_URL, 'https://nimble.monco.io')
+  };
+}
+
 // The server stores nothing. Every user's roadmaps live in their own Google Drive; this process serves the pages,
 // does the Google sign-in token exchange (src/auth.js) and reads shared roadmaps for visitors (src/public.js).
 function createApp(opts = {}) {
   const auth = createAuth(opts);
   const pub = createPublic(opts);
   const dir = path.join(__dirname, 'public');
+  const monco = moncoConfig(opts.env || process.env);
+  const moncoJs = 'window.ROADMAPS_MONCO = ' + JSON.stringify(monco) + ';\n';
 
   const app = express();
   app.set('trust proxy', 1);                // behind Railway's proxy: real client IP, https
@@ -19,12 +32,13 @@ function createApp(opts = {}) {
     res.set({
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://www.googleapis.com; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; connect-src 'self' https://www.googleapis.com ${new URL(monco.supabaseUrl).origin}; frame-ancestors 'self'; base-uri 'none'; form-action 'self'`
     });
     next();
   });
 
   app.get('/healthz', (req, res) => res.json({ ok: true }));
+  app.get('/monco-config.js', (req, res) => { res.type('application/javascript').set('Cache-Control', 'no-cache').send(moncoJs); });
   app.get('/api/config', (req, res) => res.json({ signIn: auth.enabled, publicRoadmaps: pub.enabled }));
   app.use('/auth', auth.router);
   app.use(pub.router);
